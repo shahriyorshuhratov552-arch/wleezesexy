@@ -1,0 +1,93 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unpack project (zip or subfolder)
+        run: |
+          if [ ! -f package.json ]; then
+            z=$(ls *.zip 2>/dev/null | head -n1)
+            if [ -n "$z" ]; then
+              echo "Unzipping $z"
+              unzip -oq "$z" -d .
+            fi
+          fi
+          if [ ! -f package.json ]; then
+            f=$(find . -name package.json -not -path '*/node_modules/*' | head -n1)
+            if [ -z "$f" ]; then
+              echo "package.json not found"
+              exit 1
+            fi
+            dir=$(dirname "$f")
+            shopt -s dotglob
+            cp -r "$dir"/* .
+          fi
+          ls -la
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Install Capacitor (if missing)
+        run: |
+          if ! grep -q '"@capacitor/core"' package.json; then
+            bun add @capacitor/core@7 @capacitor/android@7
+            bun add -d @capacitor/cli@7
+          fi
+
+      - name: Create Capacitor config (if missing)
+        run: |
+          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
+            cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.darkzone.game",
+            "appName": "DARKZONE",
+            "webDir": "dist"
+          }
+          EOF
+          fi
+
+      - name: Build web app
+        run: bunx vite build
+
+      - name: Add Android platform (if missing)
+        run: |
+          if [ ! -d android ]; then npx cap add android; fi
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DARKZONE-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
